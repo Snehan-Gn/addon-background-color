@@ -1,0 +1,59 @@
+name: Deploy Firefox add-on
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  sign:
+    name: Build & sign (AMO unlisted)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Un tag n'est pas lié à une branche : on vérifie que le commit tagué est bien sur main
+      - name: Vérifier que le tag est sur main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Audit (production)
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Lint
+        run: npm run lint:check
+
+      # AMO refuse deux uploads avec la même version : on prend celle du tag (v1.2.3 -> 1.2.3)
+      - name: Version depuis le tag
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+
+      - name: Build Firefox
+        run: npm run build:firefox
+
+      - name: Sign with web-ext
+        run: |
+          npx --yes web-ext@8 sign \
+            --api-key ${{ secrets.AMO_JWT_ISSUER }} \
+            --api-secret ${{ secrets.AMO_JWT_SECRET }} \
+            --channel unlisted \
+            --source-dir ./.output/firefox-mv2 \
+            --artifacts-dir ./signed
+
+      - name: Upload signed artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: addon-firefox-signed-${{ github.ref_name }}
+          path: signed/*.xpi
+          if-no-files-found: error

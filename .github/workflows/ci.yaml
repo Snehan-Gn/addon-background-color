@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Audit des dépendances
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Bloquant : dépendances embarquées dans l'extension (production)
+      - name: npm audit (production)
+        run: npm audit --omit=dev --audit-level=high
+
+      # Informatif : outillage de dev (wxt, web-ext-run...) – ne bloque pas la CI
+      - name: npm audit (complet, informatif)
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+  lint:
+    name: Lint & type-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint:check
+
+      - name: TypeScript
+        run: npm run compile
+
+  build:
+    name: Build ${{ matrix.browser }}
+    needs: [audit, lint]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        browser: [chrome, firefox]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build & zip
+        run: npx wxt zip -b ${{ matrix.browser }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.browser }}
+          path: .output/*.zip
+          if-no-files-found: error
